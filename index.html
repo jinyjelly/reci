@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#b9a7e8">
 <title>내 레시피북</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="레시피북">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
 :root{--bg:#f7f4fc;--card:#fff;--text:#332d3d;--muted:#81778f;--p:#9b86d3;--soft:#eee8fa;--line:#e7e0f1;--danger:#d96b86}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
@@ -57,7 +64,22 @@ button{font:inherit;cursor:pointer}.catbtn,.filterbtn,.secondary{border:1px soli
  <button class="primary" id="add">＋ 새 레시피 추가</button>
 </div>
 <div class="card"><h2>🍳 내 레시피</h2><div id="list"></div></div>
-<div class="card"><button class="secondary" id="backup" style="width:100%">📋 레시피 백업하기</button><div class="note">레시피는 이 기기의 브라우저에 저장됩니다. 기기를 바꾸기 전에 백업해 주세요.</div></div>
+<div class="card"><button class="secondary" id="backup" style="width:100%">📋 레시피 백업하기</button>
+<div id="backupPanel" class="hidden" style="margin-top:12px;padding:14px;background:#faf7ff;border:1px solid #ded1f0;border-radius:14px">
+ <strong>💜 레시피 백업</strong>
+ <p style="font-size:13px;line-height:1.6;margin:6px 0 10px">다운로드가 안 되는 네이버 앱에서는 <b>공유해서 저장</b>으로 내 파일이나 카카오톡 나에게 보내기에 저장해 주세요. 사진이 많으면 백업 내용이 아주 길어서, 복사보다 공유가 좋아요.</p>
+ <button type="button" class="secondary" id="backupShare" style="width:100%;margin-bottom:8px;display:none">📤 공유해서 저장</button>
+ <button type="button" class="secondary" id="backupCopy" style="width:100%">📋 백업 내용 복사</button>
+ <div id="backupMsg" class="note"></div>
+</div>
+<button class="secondary" id="restoreBtn" style="width:100%;margin-top:8px">📥 백업 가져오기</button>
+<div id="restorePanel" class="hidden" style="margin-top:12px;padding:14px;background:#faf7ff;border:1px solid #ded1f0;border-radius:14px">
+ <strong>💜 백업 가져오기</strong>
+ <p style="font-size:13px;line-height:1.6;margin:6px 0 10px">백업 파일(<b>내_레시피북_백업.json</b>)을 고르거나, 복사해 둔 백업 내용을 붙여 넣어 주세요. 지금 레시피는 지워지지 않고, 이미 있는 레시피는 건너뛰어요.</p>
+ <input type="file" id="restoreFile" accept=".json,application/json,text/plain">
+ <textarea id="restoreText" aria-label="붙여 넣을 백업 내용" placeholder="여기에 백업 내용을 붙여 넣기" style="min-height:80px;font-size:12px"></textarea>
+ <button type="button" class="primary" id="restoreGo">가져오기</button>
+</div><div class="note">레시피는 이 기기의 브라우저에 저장됩니다. 기기를 바꾸기 전에 백업해 주세요.</div></div>
 </div>
 
 
@@ -237,8 +259,60 @@ $("save").onclick=()=>{
  if(editId)Object.assign(data.find(x=>x.id===editId),o);else data.push({id:Date.now(),favorite:false,...o});
  if(saveData()){close();render()}else{data=JSON.parse(backup)}
 };
-$("backup").onclick=()=>{if(!data.length){alert("백업할 레시피가 없어요.");return}let b=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download="내_레시피북_백업.json";a.click();URL.revokeObjectURL(u)};
+$("backup").onclick=()=>{
+ if(!data.length){alert("백업할 레시피가 없어요.");return}
+ const text=JSON.stringify(data,null,2),b=new Blob([text],{type:"application/json"});
+ try{const u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download="내_레시피북_백업.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);}catch(e){}
+ const panel=$("backupPanel");panel.classList.remove("hidden");$("backupMsg").textContent=`레시피 ${data.length}개`;
+ let file=null;try{file=new File([b],"내_레시피북_백업.json",{type:"application/json"});}catch(e){}
+ const sh=$("backupShare");sh.style.display=(file&&navigator.canShare&&navigator.canShare({files:[file]}))?"block":"none";
+ sh.onclick=async()=>{try{await navigator.share({files:[file],title:"레시피북 백업"});}catch(e){if(e.name!=="AbortError")alert("공유할 수 없어요. 백업 내용 복사를 이용해 주세요.");}};
+ $("backupCopy").onclick=async()=>{try{await navigator.clipboard.writeText(text);alert("백업 내용을 복사했어요. 메모 앱에 붙여 넣어 저장해 주세요.");}catch(e){alert("복사하지 못했어요. 공유해서 저장을 이용해 주세요.");}};
+ panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+};
+/* ===== 백업 가져오기 ===== */
+function normRecipe(r){return{...r,cat:r.cat==="베이킹"?"기타":(r.cat||"기타"),ingredientPhotos:Array.isArray(r.ingredientPhotos)?r.ingredientPhotos:[],stepPhotos:Array.isArray(r.stepPhotos)?r.stepPhotos:[]};}
+function restoreFrom(text){
+ let arr;try{arr=JSON.parse(String(text||"").replace(/^\uFEFF/,"").trim());}catch(e){alert("백업 내용을 읽지 못했어요. 처음부터 끝까지 전부 붙여 넣었는지 확인해 주세요.");return}
+ if(!Array.isArray(arr)){alert("레시피북 백업 내용이 아니에요.");return}
+ const ids=new Set(data.map(r=>String(r.id))),sig=r=>(r.title||"")+"|"+(r.ingredients||"")+"|"+(r.steps||"");
+ const sigs=new Set(data.map(sig));let add=[],dup=0,base=Date.now();
+ arr.forEach((r,i)=>{if(!r||typeof r!=="object"||!r.title){return}
+  if(sigs.has(sig(r))){dup++;return}
+  const n=normRecipe(r);if(n.id==null||ids.has(String(n.id)))n.id=base+i;ids.add(String(n.id));sigs.add(sig(n));add.push(n);});
+ if(!add.length){alert(`새로 가져올 레시피가 없어요.${dup?` (이미 있는 레시피 ${dup}개)`:""}`);return}
+ if(!confirm(`레시피 ${add.length}개를 가져올까요?${dup?`\n이미 있는 레시피 ${dup}개는 건너뛰어요.`:""}`))return;
+ const before=data;data=data.concat(add);
+ if(!saveData()){data=before;return}
+ $("restoreText").value="";$("restoreFile").value="";$("restorePanel").classList.add("hidden");
+ renderFilters();render();alert(`${add.length}개를 가져왔어요.`);
+}
+$("restoreBtn").onclick=()=>{const p=$("restorePanel");p.classList.toggle("hidden");if(!p.classList.contains("hidden"))p.scrollIntoView({behavior:"smooth",block:"nearest"});};
+$("restoreGo").onclick=async()=>{const f=$("restoreFile").files[0],t=$("restoreText").value;
+ if(f){try{restoreFrom(await f.text());}catch(e){alert("파일을 읽지 못했어요.");}}
+ else if(t.trim())restoreFrom(t);else alert("백업 파일을 고르거나 백업 내용을 붙여 넣어 주세요.");};
 renderFilters();render();
+</script>
+<!-- 앱 정보: 이 앱 주소 보기 -->
+<div id="appInfo" style="position:relative;z-index:1;text-align:center;padding:10px 12px 28px;font-size:13px">
+  <button type="button" id="appInfoBtn" style="border:1px solid rgba(150,130,170,.35);background:transparent;color:inherit;opacity:.7;border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer">ⓘ 앱 정보</button>
+  <div id="appInfoBox" hidden style="margin:10px auto 0;max-width:360px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.85);border:1px solid rgba(150,130,170,.3);text-align:left;color:#4a3b45">
+    <div style="font-size:12px;opacity:.75;margin-bottom:4px">이 앱 주소</div>
+    <div id="appInfoUrl" style="font-family:-apple-system,'Apple SD Gothic Neo',sans-serif;font-size:13px;word-break:break-all;user-select:all"></div>
+    <button type="button" id="appInfoCopy" style="margin-top:8px;border:0;border-radius:999px;padding:5px 14px;background:#e9e2f7;color:#4a3b45;font-size:13px;cursor:pointer">주소 복사</button>
+    <span id="appInfoMsg" style="margin-left:8px;font-size:12px;opacity:.75"></span>
+  </div>
+</div>
+<script>
+(function(){
+  var url=location.origin+location.pathname.replace(/index\.html$/,"");
+  document.getElementById("appInfoUrl").textContent=url;
+  document.getElementById("appInfoBtn").onclick=function(){var b=document.getElementById("appInfoBox");b.hidden=!b.hidden;};
+  document.getElementById("appInfoCopy").onclick=function(){
+    var m=document.getElementById("appInfoMsg");
+    (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(function(){m.textContent="복사했어요";},function(){m.textContent="주소를 길게 눌러 복사해 주세요";});
+  };
+})();
 </script>
 </body>
 </html>
